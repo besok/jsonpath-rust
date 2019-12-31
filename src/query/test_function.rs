@@ -5,6 +5,8 @@ use crate::query::state::{Data, Pointer, State};
 use crate::query::Query;
 use regex::Regex;
 use std::borrow::Cow;
+use std::iter::Peekable;
+use std::str::Chars;
 
 impl TestFunction {
     pub fn apply<'a, T: Queryable>(&self, state: State<'a, T>) -> State<'a, T> {
@@ -167,13 +169,16 @@ fn regex<'a, T: Queryable>(
 
 /// Translates an I-Regexp ([RFC9485]) into the syntax of the `regex` crate.
 ///
-/// An I-Regexp `.` matches any character except `\n` and `\r` (RFC9485, section 5.3),
-/// but the crate's `.` matches `\r`, so `.` outside a character class becomes `[^\n\r]`.
+/// - `.` matches any character except `\n` and `\r` (RFC9485, section 5.3), but the crate's `.`
+///   also matches `\r`, so `.` outside a character class becomes `[^\n\r]`.
+/// - `^` and `$` are ordinary characters, so they are escaped outside a character class.
+/// - Inside a character class, `&` and `~` are escaped and a `-` that is not a range operator is
+///   escaped, because the crate would read `&&`, `~~` and `--` as set operations.
+///
 /// For match() the whole pattern is anchored, so `a|b` does not match "ab".
 fn prepare_regex(pattern: String, substring: bool) -> String {
     let mut translated = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars();
-    let mut in_class = false;
+    let mut chars = pattern.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\\' => {
@@ -182,15 +187,18 @@ fn prepare_regex(pattern: String, substring: bool) -> String {
                     translated.push(escaped);
                 }
             }
-            '[' if !in_class => {
-                in_class = true;
+            '[' => {
+                translated.push(c);
+                if chars.next_if_eq(&'^').is_some() {
+                    translated.push('^');
+                }
+                translate_class(&mut chars, &mut translated);
+            }
+            '.' => translated.push_str(r"[^\n\r]"),
+            '^' | '$' => {
+                translated.push('\\');
                 translated.push(c);
             }
-            ']' if in_class => {
-                in_class = false;
-                translated.push(c);
-            }
-            '.' if !in_class => translated.push_str(r"[^\n\r]"),
             _ => translated.push(c),
         }
     }
@@ -199,6 +207,55 @@ fn prepare_regex(pattern: String, substring: bool) -> String {
         translated
     } else {
         format!("^(?:{translated})$")
+    }
+}
+
+/// Copies the rest of a character class, up to and including its closing `]`.
+fn translate_class(chars: &mut Peekable<Chars<'_>>, translated: &mut String) {
+    // Whether the previous item is a single character that a `-` can turn into a range.
+    let mut range_start = false;
+    while let Some(c) = chars.next() {
+        match c {
+            ']' => {
+                translated.push(c);
+                return;
+            }
+            '\\' => {
+                translated.push(c);
+                let escaped = chars.next();
+                if let Some(escaped) = escaped {
+                    translated.push(escaped);
+                }
+                range_start = !matches!(escaped, Some('p' | 'P'));
+                if !range_start {
+                    for property in chars.by_ref() {
+                        translated.push(property);
+                        if property == '}' {
+                            break;
+                        }
+                    }
+                }
+            }
+            '-' if range_start && !matches!(chars.peek(), None | Some(']' | '-')) => {
+                translated.push(c);
+                if let Some(end) = chars.next() {
+                    translated.push(end);
+                    if end == '\\' {
+                        translated.extend(chars.next());
+                    }
+                }
+                range_start = false;
+            }
+            '-' | '&' | '~' => {
+                translated.push('\\');
+                translated.push(c);
+                range_start = c != '-';
+            }
+            _ => {
+                translated.push(c);
+                range_start = true;
+            }
+        }
     }
 }
 
@@ -281,5 +338,59 @@ mod tests {
         let res = regex(state, reg, false, &mut JsonPathEvalContext::default());
 
         assert_eq!(res.ok_val(), Some(json!(false)));
+    }
+
+    fn regex_matches(pattern: &str, value: &str, substring: bool) -> bool {
+        let json = json!(value);
+        let res = regex(
+            State::root(&json),
+            State::str(pattern, &json),
+            substring,
+            &mut JsonPathEvalContext::default(),
+        );
+        res.ok_val() == Some(json!(true))
+    }
+
+    #[test]
+    fn test_anchors_are_ordinary_characters() {
+        assert!(regex_matches("^ab", "^ab", false));
+        assert!(!regex_matches("^ab", "ab", false));
+        assert!(regex_matches("bc$", "bc$", false));
+        assert!(!regex_matches("bc$", "bc", false));
+        assert!(regex_matches("a^b", "a^b", false));
+        assert!(regex_matches("a$b", "a$b", false));
+        assert!(regex_matches("^b", "a^bc", true));
+        assert!(!regex_matches("^b", "bc", true));
+        assert!(regex_matches("b$", "ab$c", true));
+        assert!(!regex_matches("b$", "ab", true));
+        assert!(regex_matches("[^^]", "a", false));
+        assert!(!regex_matches("[^^]", "^", false));
+    }
+
+    #[test]
+    fn test_class_operators_are_ordinary_characters() {
+        for c in ["a", "b", "&"] {
+            assert!(regex_matches("[a&&b]", c, false), "{c}");
+        }
+        for c in ["a", "b", "~"] {
+            assert!(regex_matches("[a~~b]", c, false), "{c}");
+        }
+        for c in ["+", "-"] {
+            assert!(regex_matches("[+--]", c, false), "{c}");
+        }
+        assert!(!regex_matches("[+--]", ",", false));
+        assert!(regex_matches("[a-c-e]", "-", false));
+        assert!(!regex_matches("[a-c-e]", "d", false));
+    }
+
+    #[test]
+    fn test_class_ranges_are_kept() {
+        assert!(regex_matches("[&-+]", "(", false));
+        assert!(!regex_matches("[&-+]", "-", false));
+        assert!(regex_matches("[\\--/]", ".", false));
+        assert!(regex_matches("[a-c~]", "b", false));
+        assert!(regex_matches("[\\p{L}&]", "&", false));
+        assert!(regex_matches("[\\p{L}-]", "-", false));
+        assert!(regex_matches("[\\p{L}-]", "\u{e9}", false));
     }
 }
