@@ -295,3 +295,16 @@ fn brackets_inside_string_literals_do_not_count_towards_nesting() {
 fn moderate_nesting_still_parses() {
     assert!(parse_json_path("$[?((@.a == 1) && (@.b == 2))]").is_ok());
 }
+
+#[test]
+fn member_name_shorthand_does_not_take_blanks() {
+    // member-name-shorthand = name-first *name-char (RFC 9535, 2.5.1.1)
+    for query in ["$.a b", "$.a ", "$..a b", "$..a ", "$[?@.a b == 1]"] {
+        assert!(
+            parse_json_path(query).is_err(),
+            "{query:?} should be rejected"
+        );
+    }
+    assert!(parse_json_path("$.a_b.c1").is_ok());
+    assert!(parse_json_path("$[?@.a == 1]").is_ok());
+}

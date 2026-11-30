@@ -53,7 +53,7 @@ escapable = _{
     "b" | "f" | "n" | "r" | "t" | "/" | "\\" | ("u" ~ hexchar)
 }
 
-member_name_shorthand = { name_first ~ name_char* }
+member_name_shorthand = @{ name_first ~ name_char* }
 name_first = { ALPHA | "_" | '\u{0080}'..'\u{D7FF}' | '\u{E000}'..'\u{10FFFF}' }
 name_char = { name_first | DIGIT }
 not_op = {"!"}
