@@ -69,7 +69,9 @@ unescaped = _{
 
 S = _{ WHITESPACE* }
 hexchar = _{ non_surrogate | (high_surrogate ~ "\\" ~ "u" ~ low_surrogate) }
-number = { (int | "-0") ~ frac? ~ exp? }
+// The safe integer range only applies to integers used as indices and slice bounds (RFC 9535, 2.1),
+// so a literal with a fraction or exponent may have an integer part of any size.
+number = { (int | "-0") ~ frac? ~ exp? | "-"? ~ DIGIT1 ~ DIGIT* ~ (frac ~ exp? | exp) }
 frac = { "." ~ DIGIT+ }
 exp = { ("e" | "E") ~ ("-" | "+")? ~ DIGIT+ }
 // ABNF quoted strings are case-insensitive, so hex digits may be either case (RFC 9535, 2.3.1.1)

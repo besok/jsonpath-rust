@@ -640,6 +640,21 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn non_integer_literal_beyond_safe_range() -> Queried<()> {
+        let json = json!([1, 100000000000000000000.5]);
+
+        let vec = js_path("$[?@ == 100000000000000000000.5]", &json)?;
+        assert_eq!(
+            vec,
+            vec![(&json!(100000000000000000000.5), "$[1]".to_string()).into()]
+        );
+
+        let vec = js_path("$[?@ > -9007199254740993.0]", &json)?;
+        assert_eq!(vec.len(), 2);
+
+        Ok(())
+    }
+    #[test]
     fn filter_data() -> Queried<()> {
         let json = json!({
           "a": 1,
