@@ -295,3 +295,39 @@ fn brackets_inside_string_literals_do_not_count_towards_nesting() {
 fn moderate_nesting_still_parses() {
     assert!(parse_json_path("$[?((@.a == 1) && (@.b == 2))]").is_ok());
 }
+
+#[test]
+fn unclosed_function_calls_are_rejected_without_exponential_backtracking() {
+    // Each of these used to take time exponential in the nesting depth before
+    // the parser gave up on the missing closing parenthesis.
+    let depth = 60;
+    for opening in ["length(", "match(", "(length(", "!(length(", "length(("] {
+        let query = format!("$[?{}@", opening.repeat(depth));
+        assert!(parse_json_path(&query).is_err(), "{opening}");
+    }
+    let query = format!("$[?@ == {}@", "length(".repeat(depth));
+    assert!(parse_json_path(&query).is_err());
+    let query = format!("$[?{}@)]", "length(".repeat(depth));
+    assert!(parse_json_path(&query).is_err());
+}
+
+#[test]
+fn nested_function_calls_and_groups_parse_in_linear_time() {
+    let depth = 60;
+    let query = format!("$[?{}@.a{}]", "(length(".repeat(depth), "))".repeat(depth));
+    assert!(parse_json_path(&query).is_ok());
+    let query = format!(
+        "$[?{}match(@.a, 'x'){}]",
+        "(length(@.b) == 1 && ".repeat(depth),
+        ")".repeat(depth)
+    );
+    assert!(parse_json_path(&query).is_ok());
+}
+
+#[test]
+fn function_call_followed_by_a_comparison_still_parses() {
+    assert!(parse_json_path("$[?length(@.a) == 1]").is_ok());
+    assert!(parse_json_path("$[?length(@.a) == length(@.b)]").is_ok());
+    assert!(parse_json_path("$[?match(@.a, 'x') && length(@.b) > 0]").is_ok());
+    assert!(parse_json_path("$[?match(@.a, 'x') == length(@.b)]").is_err());
+}

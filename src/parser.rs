@@ -474,6 +474,25 @@ pub fn filter_atom(pair: Pair<Rule>) -> Parsed<FilterAtom> {
                 .ok_or("Logical expression is absent".into())
         }
         Rule::comp_expr => Ok(FilterAtom::cmp(Box::new(comp_expr(rule)?))),
+        Rule::fn_atom => {
+            let mut children = rule.into_inner();
+            let function = children
+                .next()
+                .ok_or(JsonPathError::empty("function expression"))?;
+            let Some(op) = children.next() else {
+                return Ok(FilterAtom::test(
+                    Test::Function(Box::new(function_expr(function)?)),
+                    false,
+                ));
+            };
+            let lhs = function_comparable(function)?;
+            let rhs = comparable(children.next().ok_or(JsonPathError::empty("comparison"))?)?;
+            Ok(FilterAtom::cmp(Box::new(Comparison::try_new(
+                op.as_str(),
+                lhs,
+                rhs,
+            )?)))
+        }
         Rule::test_expr => {
             let mut not = false;
             let mut test_expr = None;
@@ -498,18 +517,20 @@ pub fn comparable(rule: Pair<Rule>) -> Parsed<Comparable> {
     match rule.as_rule() {
         Rule::literal => Ok(Comparable::Literal(literal(rule)?)),
         Rule::singular_query => Ok(Comparable::SingularQuery(singular_query(rule)?)),
-        Rule::function_expr => {
-            let tf = function_expr(rule)?;
-            if tf.is_comparable() {
-                Ok(Comparable::Function(tf))
-            } else {
-                Err(JsonPathError::InvalidJsonPath(format!(
-                    "Function {} is not comparable",
-                    tf.to_string()
-                )))
-            }
-        }
+        Rule::function_expr => function_comparable(rule),
         _ => Err(rule.into()),
+    }
+}
+
+fn function_comparable(rule: Pair<Rule>) -> Parsed<Comparable> {
+    let tf = function_expr(rule)?;
+    if tf.is_comparable() {
+        Ok(Comparable::Function(tf))
+    } else {
+        Err(JsonPathError::InvalidJsonPath(format!(
+            "Function {} is not comparable",
+            tf.to_string()
+        )))
     }
 }
 
