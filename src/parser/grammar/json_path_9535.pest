@@ -19,7 +19,11 @@ slice_selector = { start? ~ S ~ ":" ~ S ~ end? ~ S ~ step? }
 filter_selector = {"?"~ S ~ logical_expr}
 logical_expr = {logical_expr_and ~ S ~ ("||" ~ S ~ logical_expr_and)*}
 logical_expr_and = {atom_expr ~ S ~ ("&&" ~ S ~ atom_expr)*}
-atom_expr = {paren_expr | comp_expr| test_expr}
+atom_expr = {paren_expr | fn_atom | (!function_head ~ (comp_expr | test_expr))}
+// A function call is parsed once, whether or not a comparison follows it. Trying it again as the
+// left side of a comparison and then as a test would repeat the work at every nesting level.
+fn_atom = { function_expr ~ (S ~ comp_op ~ S ~ comparable)? }
+function_head = _{ (function_name_one_arg | function_name_two_arg) ~ "(" }
 paren_expr = {not_op? ~ S ~ "(" ~ S ~ logical_expr ~ S ~ ")"}
 comp_expr = { comparable ~ S ~ comp_op ~ S ~ comparable }
 test_expr = {not_op? ~ S ~ test}
@@ -28,7 +32,8 @@ rel_query = {curr ~ S ~ segments}
 function_expr = { ( function_name_one_arg ~ one_arg ) | ( function_name_two_arg ~ two_arg ) }
 function_name_one_arg = { "length" | "value" | "count" }
 function_name_two_arg = { "search" | "match" |  "in" | "nin" | "none_of" | "any_of" | "subset_of" }
-function_argument = { literal | test | logical_expr }
+// A logical_expr that starts with a function call is not tried after the test above has failed on it.
+function_argument = { literal | test | (!function_head ~ logical_expr) }
 one_arg = _{ "(" ~ S ~ function_argument ~ S ~ ")" }
 two_arg = _{ "(" ~ S ~ function_argument ~ S ~ "," ~ S ~ function_argument ~ S ~ ")" }
 comparable = { literal | singular_query | function_expr }
