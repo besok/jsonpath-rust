@@ -956,6 +956,22 @@ mod tests {
         Ok(())
     }
 
+    // count() of an empty nodelist is 0 (RFC 9535, section 2.4.5).
+    #[test]
+    fn count_of_empty_nodelist_is_zero() -> Queried<()> {
+        let json = json!([{"b": 1}]);
+        assert_eq!(json.query("$[?count(@.a) == 0]")?, vec![&json!({"b": 1})]);
+
+        let json = json!([[]]);
+        assert_eq!(json.query("$[?count(@[0]) == 0]")?, vec![&json!([])]);
+
+        let json = json!([{}, {"a": 1}]);
+        assert_eq!(json.query("$[?count(@.*) == 0]")?, vec![&json!({})]);
+        assert_eq!(json.query("$[?count(@.*) != 0]")?, vec![&json!({"a": 1})]);
+
+        Ok(())
+    }
+
     // match() anchors the whole pattern, not just its first and last branch.
     #[test]
     fn regex_match_anchors_alternation() -> Queried<()> {
