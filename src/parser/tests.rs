@@ -295,3 +295,32 @@ fn brackets_inside_string_literals_do_not_count_towards_nesting() {
 fn moderate_nesting_still_parses() {
     assert!(parse_json_path("$[?((@.a == 1) && (@.b == 2))]").is_ok());
 }
+
+#[test]
+fn singular_query_segments_do_not_take_blanks_inside_brackets() {
+    // index-segment = "[" index-selector "]" and name-segment = "[" name-selector "]"
+    // allow no blank space inside the brackets (RFC 9535, 2.3.5.1), unlike a
+    // bracketed selection, which is why a comparison with such a query is invalid.
+    for query in [
+        "$[?@[ 0 ] == 1]",
+        "$[?@[0 ] == 1]",
+        "$[?@[ 0] == 1]",
+        "$[?@['a' ] == 1]",
+        "$[?@[ 'a'] == 1]",
+        "$[?$[ 0 ] == 1]",
+    ] {
+        assert!(
+            parse_json_path(query).is_err(),
+            "{query:?} should be rejected"
+        );
+    }
+    // Blanks between the segments and around the operator are still allowed.
+    for query in [
+        "$[?@[0] == 1]",
+        "$[?@['a'] [0] == 1]",
+        "$[?@.a [0]  ==  1]",
+        "$[?@[ 0 ]]",
+    ] {
+        assert!(parse_json_path(query).is_ok(), "{query:?} should parse");
+    }
+}

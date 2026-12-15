@@ -39,8 +39,8 @@ singular_query = { rel_singular_query | abs_singular_query }
 rel_singular_query = { curr ~ singular_query_segments }
 abs_singular_query = { root ~ singular_query_segments }
 singular_query_segments = { (S ~ (name_segment | index_segment))* }
-name_segment = { ("[" ~ name_selector ~ "]") | ("." ~ member_name_shorthand) }
-index_segment = { "[" ~ index_selector ~ "]" }
+name_segment = ${ ("[" ~ name_selector ~ "]") | ("." ~ member_name_shorthand) }
+index_segment = ${ "[" ~ index_selector ~ "]" }
 comp_op = { "==" | "!=" | "<=" | ">=" | "<" | ">" }
 
 LCALPHA = { 'a'..'z' }
