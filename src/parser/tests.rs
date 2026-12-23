@@ -295,3 +295,54 @@ fn brackets_inside_string_literals_do_not_count_towards_nesting() {
 fn moderate_nesting_still_parses() {
     assert!(parse_json_path("$[?((@.a == 1) && (@.b == 2))]").is_ok());
 }
+
+// Issue #138: RFC 9535 allows U+0080 and above, including Unicode spaces such as U+2006, in
+// member names. Only space, tab, LF and CR are JSONPath whitespace.
+#[test]
+fn member_name_shorthand_keeps_unicode_spaces() {
+    use crate::JsonPath;
+    use serde_json::json;
+
+    let doc = json!({"\u{2006}a": 1, "a": 2, "a\u{2006}": 3, "\u{a0}b": 4, "\u{3000}c": 5});
+    assert_eq!(doc.query("$.\u{2006}a").unwrap(), vec![&json!(1)]);
+    assert_eq!(doc.query("$..\u{2006}a").unwrap(), vec![&json!(1)]);
+    let arr = json!([{"\u{2006}a": 1}, {"a": 2}]);
+    assert_eq!(
+        arr.query("$[?@.\u{2006}a == 1]").unwrap(),
+        vec![&json!({"\u{2006}a": 1})]
+    );
+    assert_eq!(doc.query("$.a\u{2006}").unwrap(), vec![&json!(3)]);
+    assert_eq!(doc.query("$..a\u{2006}").unwrap(), vec![&json!(3)]);
+    assert_eq!(doc.query("$.\u{a0}b").unwrap(), vec![&json!(4)]);
+    assert_eq!(doc.query("$.\u{3000}c").unwrap(), vec![&json!(5)]);
+
+    // Blanks that RFC 9535 treats as whitespace are still rejected after a dot.
+    assert!(doc.query("$. a").is_err());
+    assert!(doc.query("$.\ta").is_err());
+    assert!(doc.query("$.. a").is_err());
+}
+
+#[test]
+fn singular_query_shorthand_keeps_unicode_spaces() {
+    let parsed = singular_query(
+        JSPathParser::parse(Rule::singular_query, "$.\u{2006}a")
+            .unwrap()
+            .next()
+            .unwrap(),
+    );
+    assert_eq!(
+        parsed.unwrap(),
+        SingularQuery::Root(vec![SingularQuerySegment::Name("\u{2006}a".to_string())])
+    );
+
+    let parsed = singular_query(
+        JSPathParser::parse(Rule::singular_query, "$.a\u{2006}")
+            .unwrap()
+            .next()
+            .unwrap(),
+    );
+    assert_eq!(
+        parsed.unwrap(),
+        SingularQuery::Root(vec![SingularQuerySegment::Name("a\u{2006}".to_string())])
+    );
+}

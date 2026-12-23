@@ -101,10 +101,21 @@ pub fn segments(rule: Pair<Rule>) -> Parsed<Vec<Segment>> {
     Ok(segments)
 }
 
+/// JSONPath whitespace (`S` in RFC 9535): space, horizontal tab, line feed and carriage return.
+/// Other Unicode spaces, such as U+2006, are part of a member name.
+fn is_jsonpath_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+/// Like `str::trim`, but removes only JSONPath whitespace, so Unicode spaces stay part of the name.
+fn trim_jsonpath_whitespace(s: &str) -> &str {
+    s.trim_matches(is_jsonpath_whitespace)
+}
+
 pub fn child_segment(rule: Pair<Rule>) -> Parsed<Segment> {
     match rule.as_rule() {
         Rule::wildcard_selector => Ok(Segment::Selector(Selector::Wildcard)),
-        Rule::member_name_shorthand => Ok(Segment::name(rule.as_str().trim())),
+        Rule::member_name_shorthand => Ok(Segment::name(trim_jsonpath_whitespace(rule.as_str()))),
         Rule::bracketed_selection => {
             let mut selectors = vec![];
             for r in rule.into_inner() {
@@ -129,7 +140,7 @@ pub fn segment(child: Pair<Rule>) -> Parsed<Segment> {
     match child.as_rule() {
         Rule::child_segment => {
             let val = child.as_str().strip_prefix(".").unwrap_or_default();
-            if val != val.trim_start() {
+            if val.starts_with(is_jsonpath_whitespace) {
                 Err(JsonPathError::InvalidJsonPath(format!(
                     "Invalid child segment `{}`",
                     child.as_str()
@@ -143,8 +154,8 @@ pub fn segment(child: Pair<Rule>) -> Parsed<Segment> {
                 .as_str()
                 .chars()
                 .nth(2)
-                .ok_or(JsonPathError::empty(child.as_str()))?
-                .is_whitespace()
+                .ok_or(JsonPathError::empty(child.as_str()))
+                .map(is_jsonpath_whitespace)?
             {
                 Err(JsonPathError::InvalidJsonPath(format!(
                     "Invalid descendant segment `{}`",
@@ -269,7 +280,7 @@ pub fn singular_query_segments(rule: Pair<Rule>) -> Parsed<Vec<SingularQuerySegm
                     Rule::name_selector => {
                         unquote_and_unescape(validate_js_str(name.as_str().trim())?)?
                     }
-                    _ => name.as_str().trim().to_string(),
+                    _ => trim_jsonpath_whitespace(name.as_str()).to_string(),
                 }));
             }
             Rule::index_segment => {
